@@ -1,5 +1,6 @@
 (ns validateXOBSampleValue
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [ob.validator :as ob]))
 
 (defn fmt
   "Shows a sample value in a message the way JavaScript would, e.g. null as \"null\".
@@ -104,41 +105,41 @@
 
 (defn describe-element
   "What the validators need to know about an element and its definitions in the taxonomy."
-  [[{{value :Value} :properties}
-    {sample-value :x-ob-sample-value item-type :x-ob-item-type group :x-ob-item-type-group}]
-   taxonomy options]
-  (let [array? (= "array" (:type value))]
+  [input taxonomy options]
+  (let [{sample-value :x-ob-sample-value item-type :x-ob-item-type group :x-ob-item-type-group} (second input)
+        {:keys [array?] value-type :type} (ob/value-openapi-type input)]
     {:sample-value sample-value
      :item-type item-type
-     :item-type-def (get-in taxonomy [:x-ob-item-types item-type])
+     :item-type-def (ob/item-type-def taxonomy item-type)
      :group group
-     :group-def (get-in taxonomy [:x-ob-item-type-groups group])
+     :group-def (ob/item-type-group-def taxonomy group)
      :array? array?
-     :value-type (if array? (get-in value [:items :type]) (:type value))
+     :value-type value-type
      :options options}))
 
-(defn default [input options context]
-  (let [{:keys [sample-value item-type item-type-def] :as element} (describe-element input (get-in context [:document :data]) options)
-        result (fn [primitive message]
-                 {:message message
-                  :path (into [] (concat (:path context) ["1" "x-ob-sample-value" primitive]))})]
-    (cond
-      (not (map? sample-value))
-      [(result nil "Sample value must be an object.")]
+(def default
+  (ob/rule
+   (fn [input options context]
+     (let [{:keys [sample-value item-type item-type-def] :as element} (describe-element input (ob/taxonomy context) options)
+           result (fn [primitive message]
+                    {:message message
+                     :path (into [] (concat (:path context) ["1" "x-ob-sample-value" primitive]))})]
+       (cond
+         (not (map? sample-value))
+         [(result nil "Sample value must be an object.")]
 
-      (empty? sample-value)
-      (if (:requireAtLeastOneField options)
-        [(result nil "Sample value's Value primitive must be defined.")]
-        [])
+         (empty? sample-value)
+         (when (:requireAtLeastOneField options)
+           [(result nil "Sample value's Value primitive must be defined.")])
 
-      (seq (invalid-primitives sample-value))
-      [(result nil (str "These fields are not valid primitives: " (str/join ", " (invalid-primitives sample-value))))]
+         (seq (invalid-primitives sample-value))
+         [(result nil (str "These fields are not valid primitives: " (str/join ", " (invalid-primitives sample-value))))]
 
-      ;; ignore if item type does not exist, this is checked separately
-      (not (and (seq item-type) item-type-def))
-      []
+         ;; ignore if item type does not exist, this is checked separately
+         (not (and (seq item-type) item-type-def))
+         nil
 
-      :else
-      (vec (for [[primitive validate] primitive-validators
-                 message (validate element)]
-             (result primitive message))))))
+         :else
+         (for [[primitive validate] primitive-validators
+               message (validate element)]
+           (result primitive message)))))))

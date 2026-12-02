@@ -1,7 +1,9 @@
-(ns validateXOBFields)
+(ns validateXOBFields
+  (:require [ob.validator :as ob]))
 
-(defn default [input options context]
-  (let [names (set (keys (get-in context [:document :data (:objectPath options)])))]
-    (if (and (seq input) (not (contains? names input)))
-      [{:message input}]
-      [])))
+(def default
+  (ob/rule
+   (fn [input options context]
+     (let [names (set (keys (get (ob/taxonomy context) (:objectPath options))))]
+       (when (and (seq input) (not (contains? names input)))
+         [input])))))
