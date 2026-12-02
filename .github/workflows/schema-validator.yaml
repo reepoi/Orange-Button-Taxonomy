@@ -32,7 +32,17 @@ jobs:
           node-version: '24'
       - name: Install IBM OpenAPI Validator with Its Spectral OpenAPI Ruleset
         run: npm install -g ibm-openapi-validator@1.37.8 && npm install @ibm-cloud/openapi-ruleset@1.33.5
-      - name: Install Typo.js Spellchecker
-        run: npm install typo-js@1.3.1
+      - name: Install Typo.js Spellchecker and Squint
+        run: npm install typo-js@1.3.1 squint-cljs@0.16.215
+      - name: Compile validator functions
+        working-directory: .github/configs/schema-validator
+        run: npx squint compile
       - name: Run validator
-        run: lint-openapi Master-OB-OpenAPI.json -r ./.github/configs/schema-validator/.spectral.yaml
+        shell: bash
+        run: |
+          lint-openapi Master-OB-OpenAPI.json -r ./.github/configs/schema-validator/.spectral.yaml 2>&1 | tee "$RUNNER_TEMP/validator-output.txt"
+          # If the ruleset fails to load, lint-openapi uses IBM's default ruleset and exits 0.
+          if grep -q 'Using the default IBM Cloud OpenAPI Ruleset instead' "$RUNNER_TEMP/validator-output.txt"; then
+            echo '::error::The OB ruleset failed to load, so the OB rules did not run.'
+            exit 1
+          fi

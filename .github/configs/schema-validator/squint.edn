@@ -1,0 +1,5 @@
+;; Compiles src/*.cljs to functions/*.js, which .spectral.yaml loads.
+;; Run `npx squint compile` from this directory. The output is not committed.
+{:paths ["src"]
+ :output-dir "functions"
+ :extension "js"}
