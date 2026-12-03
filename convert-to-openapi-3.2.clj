@@ -4,15 +4,10 @@
   "Converts Master-OB-OpenAPI.json (OpenAPI 3.0.0) into Master-OB-OpenAPI.yaml
   (OpenAPI 3.2.1), following OPENAPI-3.2-DESIGN.md.
 
-  Usage:
-
-  bb convert-to-openapi-3.2.clj [INPUT.json] [OUTPUT.yaml]
-  [--time-interval-elements FILE]
-
-  INPUT defaults to Master-OB-OpenAPI.json, and OUTPUT to
-  Master-OB-OpenAPI.yaml. FILE lists the OB Elements that compose
-  TimeIntervalItemType, one per line."
+  Run `bb convert-to-openapi-3.2.clj --help` for its usage."
   (:require
+    [babashka.cli :as cli]
+    [babashka.fs :as fs]
     [clj-yaml.core :as yaml]
     [clojure.string :as str]
     [flatland.ordered.map :refer [ordered-map]]))
@@ -49,14 +44,6 @@
   [s]
   (when-not (str/blank? s)
     s))
-
-(defn assoc-by
-  "Returns an ordered map of the pairs `[name (f name x)]` for the pairs
-  `[name x]` of `coll`, in order."
-  [f coll]
-  (into (ordered-map)
-        (map (fn [[n x]] [n (f n x)]))
-        coll))
 
 ;;;; Item Types written by hand (design guide sections 4.1, 4.8 and 4.9)
 
@@ -207,12 +194,12 @@
 
 (defn rename-group-parent
   "Renames the Item Type that the Item Type Group `group` restricts."
-  [_ group]
+  [group]
   (update group "type" #(str/replace % #"[^/]+$" rename-item-type)))
 
 (defn rename-element-item-type
   "Renames the `x-ob-item-type` of the OB Element `schema`."
-  [_ schema]
+  [schema]
   (if (contains? schema "allOf")
     (update schema "allOf"
             (fn [all-of]
@@ -227,13 +214,10 @@
   that its Item Type Groups restrict, and its OB Elements' `x-ob-item-type`."
   [doc]
   (-> doc
-      (update "x-ob-item-types"
-              #(into (ordered-map)
-                     (map (fn [[n v]] [(rename-item-type n) v]))
-                     %))
-      (update "x-ob-item-type-groups" #(assoc-by rename-group-parent %))
+      (update "x-ob-item-types" update-keys rename-item-type)
+      (update "x-ob-item-type-groups" update-vals rename-group-parent)
       (update-in ["components" "schemas"]
-                 #(assoc-by rename-element-item-type %))))
+                 update-vals rename-element-item-type)))
 
 ;;;; Item Types from x-ob-item-types (design guide 4.2, 4.4, 4.6, 4.8)
 
@@ -431,10 +415,9 @@
 (defn all-refs
   "Returns every `$ref` in `x`."
   [x]
-  (cond
-    (map? x) (concat (some-> (get x "$ref") vector)
-                     (mapcat all-refs (vals x)))
-    (sequential? x) (mapcat all-refs x)))
+  (->> (tree-seq coll? seq x)
+       (keep #(when (map? %)
+                (get % "$ref")))))
 
 (defn check-refs!
   "Throws if a `$ref` in `schemas` points to a schema that does not exist."
@@ -488,7 +471,10 @@
 (defn convert-groups
   "Returns the Item Types of the Item Type Groups."
   [groups item-types]
-  (assoc-by #(convert-group %1 %2 item-types) groups))
+  (reduce-kv (fn [m n g]
+               (assoc m n (convert-group n g item-types)))
+             {}
+             groups))
 
 (defn convert-schemas
   "Returns the new schemas of the OB Elements, OB Objects and arrays."
@@ -521,11 +507,6 @@
 
 ;;;; Format normalization
 
-(defn sort-by-name
-  "Returns the ordered map `m` with its keys sorted lexicographically."
-  [m]
-  (into (ordered-map) (sort-by key m)))
-
 (def last-keywords
   "The keywords that end a schema, in this order."
   ["x-ob-usage-tips" "examples"])
@@ -551,8 +532,8 @@
       (reduce (fn [m [k v]]
                 (assoc m k (cond
                              (= "examples" k) v
-                             (= "properties" k) (sort-by-name
-                                                  (sort-properties v))
+                             (= "properties" k) (into (sorted-map)
+                                                      (sort-properties v))
                              :else (sort-properties v))))
               (ordered-map)
               x))
@@ -567,7 +548,7 @@
   "Returns `schemas` sorted by name, each with its properties sorted by
   name."
   [schemas]
-  (sort-by-name (assoc-by (fn [_ s] (sort-properties s)) schemas)))
+  (into (sorted-map) (update-vals schemas sort-properties)))
 
 (defn convert
   "Returns `doc` converted to the new design."
@@ -603,44 +584,69 @@
 
 ;;;; Main
 
+(def cli-spec
+  "The command line options. `input` and `output` can also be given as the
+  first and second positional arguments."
+  {:input {:desc "The OpenAPI 3.0.0 JSON file to convert."
+           :ref "<file>"
+           :default "Master-OB-OpenAPI.json"}
+   :output {:desc "The OpenAPI 3.2.1 YAML file to write."
+            :ref "<file>"
+            :default "Master-OB-OpenAPI.yaml"}
+   :time-interval-elements {:desc (str "A file that lists the OB Elements "
+                                       "that compose TimeIntervalItemType, "
+                                       "one per line.")
+                            :ref "<file>"}
+   :help {:desc "Print this help."
+          :alias :h
+          :coerce :boolean}})
+
+(def cli-order
+  [:input :output :time-interval-elements :help])
+
+(defn usage
+  "Returns the usage text."
+  []
+  (str "Usage: bb convert-to-openapi-3.2.clj [input] [output] [options]\n"
+       "\n"
+       "Converts Master-OB-OpenAPI.json into Master-OB-OpenAPI.yaml, "
+       "following OPENAPI-3.2-DESIGN.md.\n"
+       "\n"
+       "Options:\n"
+       (cli/format-opts {:spec cli-spec
+                         :order cli-order})))
+
+(defn cli-error
+  "Prints the error of an invalid command line and the usage, then exits."
+  [{:keys [msg]}]
+  (binding [*out* *err*]
+    (println msg)
+    (println)
+    (println (usage)))
+  (System/exit 1))
+
 (defn parse-args
-  "Returns the positional arguments of `args` under `:positional`, and the
-  file of `--time-interval-elements` under `:time-interval-file`."
+  "Returns the options of the command line `args`."
   [args]
-  (loop [args args
-         positional []
-         opts {}]
-    (cond
-      (empty? args)
-      (assoc opts :positional positional)
-
-      (= "--time-interval-elements" (first args))
-      (recur (drop 2 args)
-             positional
-             (assoc opts :time-interval-file (second args)))
-
-      :else
-      (recur (rest args) (conj positional (first args)) opts))))
+  (cli/parse-opts args {:spec cli-spec
+                        :args->opts [:input :output]
+                        :restrict true
+                        :error-fn cli-error}))
 
 (defn read-name-list
   "Returns the set of names in `file`, one per line. Blank lines and lines
   that start with # are left out."
   [file]
-  (->> (str/split-lines (slurp file))
+  (->> (fs/read-all-lines file)
        (map str/trim)
        (remove #(or (str/blank? %) (str/starts-with? % "#")))
        set))
 
-(defn -main
-  "Converts the input file and writes the output file (see the namespace
-  docstring)."
-  [& args]
-  (let [{:keys [positional time-interval-file]} (parse-args args)
-        [input output] positional
-        input (or input "Master-OB-OpenAPI.json")
-        output (or output "Master-OB-OpenAPI.yaml")
-        time-interval-elements (if time-interval-file
-                                 (read-name-list time-interval-file)
+(defn convert-file
+  "Converts the file `input` and writes the result to the file `output`."
+  [{:keys [input output time-interval-elements]}]
+  (let [time-interval-elements (if time-interval-elements
+                                 (read-name-list time-interval-elements)
                                  #{})
         ;; JSON is YAML, and clj-yaml keeps the key order of the file.
         doc (yaml/parse-string (slurp input) :keywords false)
@@ -649,6 +655,15 @@
                                        :dumper-options {:flow-style :block
                                                         :split-lines false}))
     (println "Wrote" output)))
+
+(defn -main
+  "Converts the input file and writes the output file. Run with `--help`
+  for the options."
+  [& args]
+  (let [opts (parse-args args)]
+    (if (:help opts)
+      (println (usage))
+      (convert-file opts))))
 
 (when (= *file* (System/getProperty "babashka.file"))
   (apply -main *command-line-args*))
