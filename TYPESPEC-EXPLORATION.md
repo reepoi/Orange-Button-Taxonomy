@@ -42,8 +42,8 @@ model StringItemType {
   Value: string;
 }
 
-@doc("A decimal number, with optional Decimals and Precision.")
-model DecimalItemType {
+@doc("A number, with optional Decimals and Precision.")
+model NumberItemType {
   Value: numeric;
   Decimals?: integer;
   Precision?: integer;
@@ -138,7 +138,7 @@ This replaces the Spectral rule `item-type-group-valid-entries`.
 ```typespec
 @doc("...")
 model SmallMass {
-  ...DecimalItemType;
+  ...NumberItemType;
   ...SmallMassItemType;
 }
 
@@ -158,7 +158,7 @@ model Product {
 - **`allOf` composition.**
   `...` copies the fields, so `SmallMass` comes out as one flat object rather than an `allOf` of `$ref`s.
   Validation is the same, but the published file loses the visible "this element is built from these Item Types" structure.
-  `model SmallMass extends DecimalItemType` gives an `allOf`, but only with one base.
+  `model SmallMass extends NumberItemType` gives an `allOf`, but only with one base.
 - **Elements built on a union.**
   A `model` cannot spread a union, so `ProdID` cannot be "`StringItemType` plus `IdentifierTypeItemType`" as in section 4.5 of the design guide.
   Here it is a field of an OB Object (`Product`).

@@ -89,8 +89,8 @@ StringItemType:
 `IntegerItemType` and `BooleanItemType` are defined in the same way (with `type: integer` and `type: boolean` for `Value`).
 
 ```yaml
-DecimalItemType:
-  description: A decimal number, with optional Decimals and Precision.
+NumberItemType:
+  description: A number, with optional Decimals and Precision.
   type: object
   properties:
     Value:
@@ -143,12 +143,12 @@ Mapping from the current `x-ob-item-types` entries:
 ```yaml
 ProdType:
   description: '...'
-  x-ob-usage-tips: ''
-  examples:
-    - Value: ProdModule
   allOf:
     - $ref: '#/components/schemas/StringItemType'
     - $ref: '#/components/schemas/ProdTypeItemType'
+  x-ob-usage-tips: ''
+  examples:
+    - Value: ProdModule
 ```
 
 ### 4.4 A validated Item Type: `IdentifierTypeItemType`
@@ -202,13 +202,13 @@ Schemes without a fixed format (such as `ProdCode` and `Other`) define only `Uni
 ```yaml
 ProdID:
   description: '...'
+  allOf:
+    - $ref: '#/components/schemas/StringItemType'
+    - $ref: '#/components/schemas/IdentifierTypeItemType'
   x-ob-usage-tips: ''
   examples:
     - Unit: UUID
       Value: d522ff95-43c2-41e5-83e1-911c1f3ad81f
-  allOf:
-    - $ref: '#/components/schemas/StringItemType'
-    - $ref: '#/components/schemas/IdentifierTypeItemType'
 ```
 
 More `Value` validators are possible (`pattern`, `format`, `minimum`/`maximum`, `minLength`/`maxLength`, ...).
@@ -274,13 +274,13 @@ Mapping from the current file:
 ```yaml
 SmallMass:
   description: '...'
+  allOf:
+    - $ref: '#/components/schemas/NumberItemType'
+    - $ref: '#/components/schemas/SmallMassItemType'
   x-ob-usage-tips: ''
   examples:
     - Value: 1.5
       Unit: g
-  allOf:
-    - $ref: '#/components/schemas/DecimalItemType'
-    - $ref: '#/components/schemas/SmallMassItemType'
 ```
 
 ### 4.8 Array Item Types
@@ -300,7 +300,24 @@ StringArrayItemType:
 ```
 
 An empty array is a meaningful `Value`, for example that there are no displays.
-`NumberArrayItemType`, `IntegerArrayItemType` and `BooleanArrayItemType` would be defined in the same way, but no OB Element uses them yet.
+`IntegerArrayItemType` and `BooleanArrayItemType` are defined in the same way, with `type: integer` and `type: boolean` for the items.
+`NumberArrayItemType` also has `Decimals` and `Precision`, as `NumberItemType` does, and they apply to every number in the array:
+
+```yaml
+NumberArrayItemType:
+  description: A list of numbers, with optional Decimals and Precision that apply to every number.
+  type: object
+  properties:
+    Value:
+      type: array
+      items:
+        type: number
+    Decimals:
+      type: integer
+    Precision:
+      type: integer
+  required: [Value]
+```
 
 Array OB Elements represent a multiselect from an enumeration.
 The `oneOf` form of section 4.2 cannot be used for their values, because its entries describe an object, and array items are bare values.
@@ -331,13 +348,13 @@ DisplayTypeItemType:
 ```yaml
 DisplayTypes:
   description: '...'
+  allOf:
+    - $ref: '#/components/schemas/StringArrayItemType'
+    - $ref: '#/components/schemas/DisplayTypeItemType'
   x-ob-usage-tips: ''
   examples:
     - Value: [LCD, Web]
     - Value: []
-  allOf:
-    - $ref: '#/components/schemas/StringArrayItemType'
-    - $ref: '#/components/schemas/DisplayTypeItemType'
 ```
 
 An enumeration Item Type is written for the use it has: either a single `Value` (section 4.2) or an array `Value` (this section).
@@ -394,6 +411,10 @@ An OB Element that can be given for a period of time composes `TimeIntervalItemT
 ```yaml
 EnergyAC:
   description: '...'
+  allOf:
+    - $ref: '#/components/schemas/NumberItemType'
+    - $ref: '#/components/schemas/EnergyItemType'
+    - $ref: '#/components/schemas/TimeIntervalItemType'
   x-ob-usage-tips: ''
   examples:
     - Value: 50.1
@@ -401,10 +422,6 @@ EnergyAC:
       Decimals: 1
       StartTime: '2020-02-08T09:00:00+07:00'
       EndTime: '2020-02-08T09:59:59+07:00'
-  allOf:
-    - $ref: '#/components/schemas/DecimalItemType'
-    - $ref: '#/components/schemas/EnergyItemType'
-    - $ref: '#/components/schemas/TimeIntervalItemType'
 ```
 
 An OB Element that holds only a year, such as `YearBuilt`, uses `IntegerItemType` instead of `DateItemType`.
@@ -416,12 +433,12 @@ An OB Element carries three documentation fields next to its `allOf`:
 ```yaml
 ProdID:
   description: The identifier of the product
+  allOf:
+    ...
   x-ob-usage-tips: ''
   examples:
     - Unit: UUID
       Value: d522ff95-43c2-41e5-83e1-911c1f3ad81f
-  allOf:
-    ...
 ```
 
 | Field             | Purpose                                      | Required |
@@ -439,6 +456,9 @@ An OB Element with no sample value has no `examples`, because an empty sample `{
 It is always present, even when it is empty, so that every OB Element has the same fields.
 OB Objects, such as `Product`, also always have `x-ob-usage-tips`.
 
+In the published file, `x-ob-usage-tips` and `examples` are the last keywords of a schema, in that order.
+The schemas, and the fields in each `properties`, are sorted lexicographically.
+
 ---
 
 ## 5. Converting an OB Element (checklist)
@@ -446,7 +466,7 @@ OB Objects, such as `Product`, also always have `x-ob-usage-tips`.
 For each OB Element in `components/schemas`:
 
 1. Drop the `$ref` to `TaxonomyElement<Type>`.
-2. Replace it with the **basic Item Type** that matches the old Taxonomy Element's `Value` type (`StringItemType`, `DecimalItemType`, `IntegerItemType`, `BooleanItemType`, `StringArrayItemType`).
+2. Replace it with the **basic Item Type** that matches the old Taxonomy Element's `Value` type (`StringItemType`, `NumberItemType`, `IntegerItemType`, `BooleanItemType`, `StringArrayItemType`, `NumberArrayItemType`, `IntegerArrayItemType`, `BooleanArrayItemType`).
 3. If the old `x-ob-item-type` is not just the basic type, add a `$ref` to that Item Type (now a schema).
    If it had an `x-ob-item-type-group`, reference the group's Item Type instead.
 4. Move `description` and `x-ob-usage-tips` to the OB Element itself, next to `allOf`.
@@ -474,12 +494,12 @@ After:
 ```yaml
 ProdType:
   description: The type of product
-  x-ob-usage-tips: ''
-  examples:
-    - Value: ProdModule
   allOf:
     - $ref: '#/components/schemas/StringItemType'
     - $ref: '#/components/schemas/ProdTypeItemType'
+  x-ob-usage-tips: ''
+  examples:
+    - Value: ProdModule
 ```
 
 ## 6. Summary of changes to `Master-OB-OpenAPI.json`
