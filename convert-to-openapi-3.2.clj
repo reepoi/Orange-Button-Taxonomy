@@ -6,7 +6,7 @@
 
   Usage:
 
-  bb scripts/convert-to-openapi-3.2.clj [INPUT.json] [OUTPUT.yaml]
+  bb convert-to-openapi-3.2.clj [INPUT.json] [OUTPUT.yaml]
   [--time-interval-elements FILE]
 
   INPUT defaults to Master-OB-OpenAPI.json, and OUTPUT to
