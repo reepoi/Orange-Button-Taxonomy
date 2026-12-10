@@ -30,7 +30,7 @@
 (defn ref-to
   "Returns a `$ref` to the schema named `schema-name`."
   [schema-name]
-  (om "$ref" (str schema-prefix schema-name)))
+  {"$ref" (str schema-prefix schema-name)})
 
 (defn ref-name
   "Returns the schema name that `ref` points to, or nil if `ref` does not
@@ -226,8 +226,8 @@
   or unit."
   [id {:strs [label description]}]
   (om "const" id
-      "title" (blank->nil label)
-      "description" (blank->nil description)))
+      "title" label
+      "description" description))
 
 (defn enum-item-type
   "Returns an Item Type whose `Value` is one of `enums`."
@@ -279,24 +279,23 @@
   "Returns the schema of the Item Type `item-type-name`. An enumeration used
   by array OB Elements constrains the items of `Value`."
   [item-type-name {:strs [description enums units]} array-use?]
-  (let [description (blank->nil description)]
-    (cond
-      (and enums units)
-      (throw (ex-info "Item Type with both enums and units"
-                      {:item-type item-type-name}))
+  (cond
+    (and enums units)
+    (throw (ex-info "Item Type with both enums and units"
+                    {:item-type item-type-name}))
 
-      (and enums array-use?)
-      (array-enum-item-type description enums)
+    (and enums array-use?)
+    (array-enum-item-type description enums)
 
-      enums
-      (enum-item-type description enums)
+    enums
+    (enum-item-type description enums)
 
-      units
-      (unit-item-type item-type-name description units)
+    units
+    (unit-item-type item-type-name description units)
 
-      :else
-      (om "description" description
-          "type" "object"))))
+    :else
+    (om "description" description
+        "type" "object")))
 
 (defn check-group!
   "Throws if the Item Type Group `group-name` restricts an unknown Item Type,
@@ -320,9 +319,7 @@
   [group-name {:strs [type description group]} item-types]
   (let [parent (last (str/split type #"/"))]
     (check-group! group-name parent group item-types)
-    (om "description" (or (blank->nil description)
-                          (str "Restriction of " parent " to the units "
-                               (str/join ", " group) "."))
+    (om "description" description
         "allOf" [(ref-to parent)
                  (om "properties" (om "Unit" (om "type" "string"))
                      "oneOf" (vec (for [u group]
