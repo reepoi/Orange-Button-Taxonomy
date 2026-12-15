@@ -11250,7 +11250,7 @@ components:
       description: ''
       type: array
       items:
-        allOf:
+        anyOf:
         - $ref: '#/components/schemas/ProdBattery'
         - $ref: '#/components/schemas/ProdModule'
       x-ob-usage-tips: ''
