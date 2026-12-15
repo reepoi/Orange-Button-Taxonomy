@@ -8,7 +8,7 @@ servers: []
 components:
   schemas:
     ACInput:
-      description: AC inputs to a device.
+      description: AC inputs to a device
       type: object
       properties:
         CurrentACMax:
@@ -11245,6 +11245,14 @@ components:
           $ref: '#/components/schemas/TempAmbMeas'
         VoltageDCMeas:
           $ref: '#/components/schemas/VoltageDCMeas'
+      x-ob-usage-tips: ''
+    Products:
+      description: ''
+      type: array
+      items:
+        anyOf:
+        - $ref: '#/components/schemas/ProdBattery'
+        - $ref: '#/components/schemas/ProdModule'
       x-ob-usage-tips: ''
     ProgramName:
       description: Name of the Program.
