@@ -11246,6 +11246,14 @@ components:
         VoltageDCMeas:
           $ref: '#/components/schemas/VoltageDCMeas'
       x-ob-usage-tips: ''
+    Products:
+      description: ''
+      type: array
+      items:
+        anyOf:
+        - $ref: '#/components/schemas/ProdBattery'
+        - $ref: '#/components/schemas/ProdModule'
+      x-ob-usage-tips: ''
     ProgramName:
       description: Name of the Program.
       $ref: '#/components/schemas/StringItemType'
