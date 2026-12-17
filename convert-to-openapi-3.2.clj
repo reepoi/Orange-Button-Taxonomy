@@ -4,10 +4,29 @@
   "Converts Master-OB-OpenAPI.json (OpenAPI 3.0.0) into Master-OB-OpenAPI.yaml
   (OpenAPI 3.2.1), following OPENAPI-3.2-DESIGN.md.
 
+  The file is written in the taxonomy editor's core form, which its Export
+  menu offers as \"Core form YAML\" and its importer reads directly: one shape
+  per kind of schema, with every schema's `description` and
+  `x-ob-usage-tips` at its top level:
+
+  - An OB Element is `description`, `allOf` of `$ref`s, `x-ob-usage-tips`.
+  - An Item Type that composes nothing is `description`, `type: object`,
+    `properties`, `required`, `oneOf`, `x-ob-usage-tips`. One that composes
+    other Item Types has an `allOf` of their `$ref`s and a last entry, without
+    `type`, holding its own `properties`, `required` and `oneOf`.
+  - An OB Object is `description`, `allOf` of the OB Objects it extends and a
+    last `type: object` entry with its `properties`, `x-ob-usage-tips`.
+  - An array is `description`, `allOf` of one `type: array` entry, whose
+    `items` is an `allOf` of `$ref`s, `x-ob-usage-tips`.
+
+  Keys, schemas, properties and enumeration entries are in the editor's
+  canonical order, so the editor exports the file unchanged.
+
   Run `bb convert-to-openapi-3.2.clj --help` for its usage."
   (:require
     [babashka.cli :as cli]
     [babashka.fs :as fs]
+    [cheshire.core :as json]
     [clj-yaml.core :as yaml]
     [clojure.string :as str]
     [flatland.ordered.map :refer [ordered-map]]))
@@ -39,32 +58,87 @@
   (when (and ref (str/starts-with? ref schema-prefix))
     (subs ref (count schema-prefix))))
 
+(defn ref?
+  "Returns true if `schema` is a `$ref`."
+  [schema]
+  (contains? schema "$ref"))
+
 (defn blank->nil
   "Returns `s`, or nil if `s` is blank."
   [s]
   (when-not (str/blank? s)
     s))
 
+(defn by-name
+  "Returns the map `m` with its keys sorted, as the editor sorts schemas and
+  properties."
+  [m]
+  (into (sorted-map) m))
+
+(defn check-keys!
+  "Throws if `schema`, a part of the schema `schema-name`, has a key that
+  is not in `known`, so that the conversion loses nothing unnoticed."
+  [schema-name schema known]
+  (when-let [unknown (seq (remove known (keys schema)))]
+    (throw (ex-info "Schema with keys that the conversion does not know"
+                    {:schema schema-name
+                     :keys (vec unknown)}))))
+
+;;;; Item Types in the core form
+
+(defn item-type
+  "Returns an Item Type that composes nothing. `properties` is a map of
+  primitive declarations; `one-of` is its enumeration entries, or nil."
+  [description properties required one-of]
+  (om "description" (or description "")
+      "type" "object"
+      "properties" (some-> (not-empty properties) by-name)
+      "required" (not-empty (vec (sort required)))
+      "oneOf" (not-empty one-of)
+      "x-ob-usage-tips" ""))
+
+(defn composing-item-type
+  "Returns an Item Type that composes the Item Types `parents`. Its own last
+  `allOf` entry has no `type`, which marks it as an Item Type."
+  [description parents properties one-of]
+  (om "description" (or description "")
+      "allOf" (conj (mapv ref-to (sort parents))
+                    (om "properties" (some-> (not-empty properties) by-name)
+                        "oneOf" (not-empty one-of)))
+      "x-ob-usage-tips" ""))
+
+(defn entry-value
+  "Returns the `const`, `title` and `description` of one enumeration value
+  or unit. Both texts are always written, empty when there is nothing to
+  say."
+  [id {:strs [label description]}]
+  (om "const" id
+      "title" (or label "")
+      "description" (or description "")))
+
+(defn by-const
+  "Returns the [id entry] pairs of `entries` in the editor's order: by
+  `const`, as JSON text."
+  [entries]
+  (sort-by (comp json/generate-string key) entries))
+
 ;;;; Item Types written by hand (design guide sections 4.1, 4.8 and 4.9)
 
 (defn value-item-type
   "Returns a basic Item Type whose required `Value` has `value-schema`."
   [description value-schema]
-  (om "description" description
-      "type" "object"
-      "properties" (om "Value" value-schema)
-      "required" ["Value"]))
+  (item-type description {"Value" value-schema} ["Value"] nil))
 
 (defn number-item-type
   "Returns a basic Item Type whose required `Value` has `value-schema`, with
   optional `Decimals` and `Precision`."
   [description value-schema]
-  (om "description" description
-      "type" "object"
-      "properties" (om "Value" value-schema
-                       "Decimals" (om "type" "integer")
-                       "Precision" (om "type" "integer"))
-      "required" ["Value"]))
+  (item-type description
+             {"Value" value-schema
+              "Decimals" (om "type" "integer")
+              "Precision" (om "type" "integer")}
+             ["Value"]
+             nil))
 
 (defn array-of
   "Returns the schema of an array whose items have the OpenAPI type `type`."
@@ -122,12 +196,13 @@
                      date-time)
 
     "TimeIntervalItemType"
-    (om "description" (str "The period of time that a value represents, from "
-                           "StartTime to EndTime, or the instant StartTime "
-                           "when EndTime is left out.")
-        "type" "object"
-        "properties" (om "StartTime" date-time
-                         "EndTime" date-time))))
+    (item-type (str "The period of time that a value represents, from "
+                    "StartTime to EndTime, or the instant StartTime when "
+                    "EndTime is left out.")
+               {"StartTime" date-time
+                "EndTime" date-time}
+               nil
+               nil)))
 
 ;;;; Design decisions about the current file
 
@@ -148,6 +223,10 @@
 (def renamed-item-types
   "Item Types whose name changes in the new design."
   {"DecimalItemType" "NumberItemType"})
+
+(def identifier-item-type
+  "The Item Type whose units are identifier schemes."
+  "IdentifierTypeItemType")
 
 (def identifier-patterns
   "The `Value` validators of IdentifierTypeItemType schemes (design guide
@@ -221,64 +300,54 @@
 
 ;;;; Item Types from x-ob-item-types (design guide 4.2, 4.4, 4.6, 4.8)
 
-(defn value-entry
-  "Returns the `const`, `title` and `description` of one enumeration value
-  or unit."
-  [id {:strs [label description]}]
-  (om "const" id
-      "title" label
-      "description" description))
-
 (defn enum-item-type
   "Returns an Item Type whose `Value` is one of `enums`."
   [description enums]
-  (om "description" description
-      "type" "object"
-      "properties" (om "Value" (om "type" "string"))
-      "required" ["Value"]
-      "oneOf" (vec (for [[id e] enums]
-                     (om "properties" (om "Value" (value-entry id e)))))))
+  (item-type description
+             {"Value" (om "type" "string")}
+             ["Value"]
+             (vec (for [[id e] (by-const enums)]
+                    (om "properties" (by-name {"Value" (entry-value id e)}))))))
 
 (defn array-enum-item-type
   "Returns an Item Type whose `Value` is a list of distinct `enums`."
   [description enums]
-  (let [items (om "type" "string"
-                  "oneOf" (vec (for [[id e] enums]
-                                 (value-entry id e))))]
-    (om "description" description
-        "type" "object"
-        "properties" (om "Value" (om "type" "array"
-                                     "items" items
-                                     "uniqueItems" true))
-        "required" ["Value"])))
+  (item-type description
+             {"Value" (om "type" "array"
+                          "items" (om "type" "string"
+                                      "oneOf" (vec (for [[id e] (by-const enums)]
+                                                     (entry-value id e))))
+                          "uniqueItems" true)}
+             ["Value"]
+             nil))
 
-(defn unit-entry
-  "Returns the `oneOf` entry of the unit `id`. For an identifier scheme, it
-  also gives the scheme's `Value` validator."
-  [identifier? id unit]
-  (let [pattern (when identifier?
-                  (identifier-patterns id))]
-    (om "properties" (om "Unit" (value-entry id unit)
-                         "Value" (when pattern
-                                   (om "pattern" pattern))))))
+(defn unit-entries
+  "Returns the `oneOf` entries of `units`, the [id unit] pairs of an Item Type
+  or a group. The entries of an identifier scheme also give the scheme's
+  `Value` validator."
+  [identifier? units]
+  (vec (for [[id u] (by-const units)
+             :let [pattern (when identifier?
+                             (identifier-patterns id))]]
+         (om "properties" (by-name (cond-> {"Unit" (entry-value id u)}
+                                     pattern (assoc "Value"
+                                                    (om "pattern" pattern))))))))
 
 (defn unit-item-type
   "Returns an Item Type whose `Unit` is one of `units`."
   [item-type-name description units]
-  (let [identifier? (= item-type-name "IdentifierTypeItemType")]
-    (om "description" description
-        "type" "object"
-        "properties" (om "Unit" (om "type" "string")
-                         "Value" (when identifier?
-                                   (om "type" "string")))
-        "required" ["Unit"]
-        "oneOf" (vec (for [[id u] units]
-                       (unit-entry identifier? id u))))))
+  (let [identifier? (= item-type-name identifier-item-type)]
+    (item-type description
+               (cond-> {"Unit" (om "type" "string")}
+                 identifier? (assoc "Value" (om "type" "string")))
+               ["Unit"]
+               (unit-entries identifier? units))))
 
 (defn convert-item-type
   "Returns the schema of the Item Type `item-type-name`. An enumeration used
   by array OB Elements constrains the items of `Value`."
-  [item-type-name {:strs [description enums units]} array-use?]
+  [item-type-name {:strs [description enums units] :as item} array-use?]
+  (check-keys! item-type-name item #{"description" "enums" "units"})
   (cond
     (and enums units)
     (throw (ex-info "Item Type with both enums and units"
@@ -294,8 +363,7 @@
     (unit-item-type item-type-name description units)
 
     :else
-    (om "description" description
-        "type" "object")))
+    (item-type description nil nil nil)))
 
 (defn check-group!
   "Throws if the Item Type Group `group-name` restricts an unknown Item Type,
@@ -315,16 +383,18 @@
 
 (defn convert-group
   "Returns the Item Type of the Item Type Group `group-name`: its parent Item
-  Type, narrowed to the group's units."
-  [group-name {:strs [type description group]} item-types]
+  Type, narrowed to the group's units. Each entry repeats the parent's
+  `title`, `description` and validator."
+  [group-name {:strs [type description group] :as g} item-types]
+  (check-keys! group-name g #{"type" "description" "group"})
   (let [parent (last (str/split type #"/"))]
     (check-group! group-name parent group item-types)
-    (om "description" description
-        "allOf" [(ref-to parent)
-                 (om "properties" (om "Unit" (om "type" "string"))
-                     "oneOf" (vec (for [u group]
-                                    (om "properties"
-                                        (om "Unit" (om "const" u))))))])))
+    (composing-item-type
+      description
+      [parent]
+      {"Unit" (om "type" "string")}
+      (unit-entries (= parent identifier-item-type)
+                    (select-keys (get-in item-types [parent "units"]) group)))))
 
 ;;;; OB Elements (design guide section 5)
 
@@ -341,7 +411,7 @@
       (when (not= 2 (count all-of))
         (throw (ex-info "OB Element with an unexpected allOf"
                         {:schema schema})))
-      [te (first (remove #(contains? % "$ref") all-of))])))
+      [te (first (remove ref? all-of))])))
 
 (defn base-item-type
   "Returns the basic Item Type of the OB Element `element-name`."
@@ -371,41 +441,77 @@
       (not= item base) item)))
 
 (defn convert-element
-  "Returns the new schema of the OB Element `element-name`."
+  "Returns the new schema of the OB Element `element-name`. Its `allOf` lists
+  its basic Item Type, then the other Item Type, then TimeIntervalItemType.
+  The sample value is not carried over (design guide section 4.10)."
   [element-name te inline time-interval?]
+  (check-keys! element-name inline
+               #{"type" "description" "x-ob-item-type" "x-ob-item-type-group"
+                 "x-ob-sample-value" "x-ob-usage-tips"})
   (let [base (base-item-type element-name te)
-        specific (specific-item-type element-name te inline base)
-        sample (get inline "x-ob-sample-value")]
-    (om "description" (get inline "description")
-        "x-ob-usage-tips" (or (get inline "x-ob-usage-tips") "")
-        "examples" (when (seq sample)
-                     [sample])
+        specific (specific-item-type element-name te inline base)]
+    (om "description" (or (get inline "description") "")
         "allOf" (cond-> [(ref-to base)]
                   specific (conj (ref-to specific))
-                  time-interval? (conj (ref-to "TimeIntervalItemType"))))))
+                  time-interval? (conj (ref-to "TimeIntervalItemType")))
+        "x-ob-usage-tips" (or (get inline "x-ob-usage-tips") ""))))
 
-;;;; Other schemas: OB Objects and arrays
+;;;; OB Objects and arrays
+
+(defn own-part
+  "Returns the `$ref`s that `schema` extends, by name, and its own inline
+  part: the one `allOf` entry that is not a `$ref`, or the whole schema when
+  it has no `allOf`."
+  [schema-name schema]
+  (if-let [all-of (get schema "allOf")]
+    (let [parts (remove ref? all-of)]
+      (check-keys! schema-name schema #{"allOf"})
+      (when (not= 1 (count parts))
+        (throw (ex-info "Schema with an unexpected allOf"
+                        {:schema schema-name})))
+      [(sort-by #(get % "$ref") (filter ref? all-of)) (first parts)])
+    [[] schema]))
 
 (defn convert-object
-  "Returns `schema` without the Item Type keywords. An object always has
-  `x-ob-usage-tips` (design guide section 4.10)."
-  [schema]
-  (cond-> (dissoc schema "x-ob-item-type" "x-ob-item-type-group")
-    (= "object" (get schema "type"))
-    (update "x-ob-usage-tips" #(or % ""))))
+  "Returns the new schema of the OB Object `schema-name`: what it extends
+  and its members, by name. Its Item Type keywords are dropped."
+  [schema-name parents part]
+  (check-keys! schema-name part
+               #{"type" "description" "properties" "x-ob-usage-tips"
+                 "x-ob-item-type" "x-ob-item-type-group"})
+  (om "description" (or (get part "description") "")
+      "allOf" (conj (vec parents)
+                    (om "type" "object"
+                        "properties" (by-name (get part "properties" {}))))
+      "x-ob-usage-tips" (or (get part "x-ob-usage-tips") "")))
+
+(defn convert-array
+  "Returns the new schema of the array `schema-name`, whose items are one
+  schema."
+  [schema-name part]
+  (check-keys! schema-name part
+               #{"type" "description" "items" "x-ob-usage-tips"})
+  (let [items (get part "items")]
+    (when-not (and (ref? items) (= 1 (count items)))
+      (throw (ex-info "Array whose items are not one $ref"
+                      {:schema schema-name})))
+    (om "description" (or (get part "description") "")
+        "allOf" [(om "type" "array"
+                     "items" (om "allOf" [items]))]
+        "x-ob-usage-tips" (or (get part "x-ob-usage-tips") ""))))
 
 (defn convert-other-schema
-  "Returns the new schema of an OB Object or array. An OB Object that extends
-  another one keeps its `x-ob-usage-tips` in its inline `allOf` entry."
-  [schema]
-  (if (contains? schema "allOf")
-    (update schema "allOf"
-            (fn [all-of]
-              (mapv #(if (contains? % "$ref")
-                       %
-                       (convert-object %))
-                    all-of)))
-    (convert-object schema)))
+  "Returns the new schema of an OB Object or an array."
+  [schema-name schema]
+  (let [[parents part] (own-part schema-name schema)]
+    (case (get part "type")
+      "object" (convert-object schema-name parents part)
+      "array" (if (empty? parents)
+                (convert-array schema-name part)
+                (throw (ex-info "Array that extends another schema"
+                                {:schema schema-name})))
+      (throw (ex-info "Schema that is neither an OB Object nor an array"
+                      {:schema schema-name})))))
 
 ;;;; Checks
 
@@ -487,69 +593,40 @@
                 (assoc m n (convert-element n te inline time-interval?)))
 
               :else
-              (assoc m n (convert-other-schema s))))
+              (assoc m n (convert-other-schema n s))))
           (ordered-map)
           schemas))
 
 (defn merge-schemas
-  "Merges the ordered maps of schemas `ms`, throwing if a name is used
-  twice."
+  "Merges the maps of schemas `ms` into one sorted by name, throwing if a
+  name is used twice."
   [& ms]
   (reduce (fn [m [n s]]
             (when (contains? m n)
               (throw (ex-info "Schema name used twice" {:name n})))
             (assoc m n s))
-          (ordered-map)
+          (sorted-map)
           (apply concat ms)))
 
-;;;; Format normalization
+(def info-first-keys
+  ["version" "title" "description"])
 
-(def last-keywords
-  "The keywords that end a schema, in this order."
-  ["x-ob-usage-tips" "examples"])
+(defn info-in-order
+  "Returns `info` with `info-first-keys` first, then its other keys by name."
+  [info]
+  (let [others (sort (remove (set info-first-keys) (keys info)))]
+    (apply om (mapcat (fn [k] [k (get info k)])
+                      (concat info-first-keys others)))))
 
-(defn move-last-keywords
-  "Returns the ordered map `m` with `last-keywords` moved to its end."
-  [m]
-  (reduce (fn [m k]
-            (if (contains? m k)
-              (assoc (dissoc m k) k (get m k))
-              m))
-          m
-          last-keywords))
-
-(defn sort-properties
-  "Returns `x` with the keys of every `properties` map in it sorted
-  lexicographically, and `last-keywords` at the end of every schema. Sample
-  instances in `examples` are left as they are."
-  [x]
-  (cond
-    (map? x)
-    (move-last-keywords
-      (reduce (fn [m [k v]]
-                (assoc m k (cond
-                             (= "examples" k) v
-                             (= "properties" k) (into (sorted-map)
-                                                      (sort-properties v))
-                             :else (sort-properties v))))
-              (ordered-map)
-              x))
-
-    (sequential? x)
-    (mapv sort-properties x)
-
-    :else
-    x))
-
-(defn normalize-schemas
-  "Returns `schemas` sorted by name, each with its properties sorted by
-  name."
-  [schemas]
-  (into (sorted-map) (update-vals schemas sort-properties)))
+(def dropped-top-level-keys
+  #{"openapi" "info" "components" "x-ob-item-types" "x-ob-item-type-groups"})
 
 (defn convert
-  "Returns `doc` converted to the new design."
+  "Returns `doc` converted to the new design. The editor writes `openapi`
+  and `info` first, then the other top-level keys by name, then
+  `components`."
   [doc time-interval-elements]
+  (check-keys! "components" (get doc "components") #{"schemas"})
   (let [schemas (get-in doc ["components" "schemas"])
         item-types (get doc "x-ob-item-types")
         groups (get doc "x-ob-item-type-groups")
@@ -560,24 +637,21 @@
         array-uses (item-type-uses elements array-taxonomy-element?)
         single-uses (item-type-uses elements
                                     (complement array-taxonomy-element?))
-        all-schemas (normalize-schemas
-                      (merge-schemas
-                        (convert-item-types item-types array-uses)
-                        (convert-groups groups item-types)
-                        (convert-schemas schemas
-                                         elements
-                                         time-interval-elements)))]
+        all-schemas (merge-schemas
+                      (convert-item-types item-types array-uses)
+                      (convert-groups groups item-types)
+                      (convert-schemas schemas
+                                       elements
+                                       time-interval-elements))]
     (check-time-interval-elements! time-interval-elements elements)
     (check-enum-uses! item-types array-uses single-uses)
     (check-refs! all-schemas)
-    (reduce (fn [m [k v]]
-              (case k
-                "openapi" (assoc m k "3.2.1")
-                "components" (assoc m k (assoc v "schemas" all-schemas))
-                ("x-ob-item-types" "x-ob-item-type-groups") m
-                (assoc m k v)))
-            (ordered-map)
-            doc)))
+    (apply om
+           "openapi" "3.2.1"
+           "info" (info-in-order (get doc "info"))
+           (concat (mapcat (fn [k] [k (get doc k)])
+                           (sort (remove dropped-top-level-keys (keys doc))))
+                   ["components" (om "schemas" all-schemas)]))))
 
 ;;;; Main
 
@@ -587,7 +661,7 @@
   {:input {:desc "The OpenAPI 3.0.0 JSON file to convert."
            :ref "<file>"
            :default "Master-OB-OpenAPI.json"}
-   :output {:desc "The OpenAPI 3.2.1 YAML file to write."
+   :output {:desc "The OpenAPI 3.2.1 YAML file to write, in the core form."
             :ref "<file>"
             :default "Master-OB-OpenAPI.yaml"}
    :time-interval-elements {:desc (str "A file that lists the OB Elements "
@@ -607,7 +681,8 @@
   (str "Usage: bb convert-to-openapi-3.2.clj [input] [output] [options]\n"
        "\n"
        "Converts Master-OB-OpenAPI.json into Master-OB-OpenAPI.yaml, "
-       "following OPENAPI-3.2-DESIGN.md.\n"
+       "following OPENAPI-3.2-DESIGN.md,\n"
+       "in the taxonomy editor's core form.\n"
        "\n"
        "Options:\n"
        (cli/format-opts {:spec cli-spec
