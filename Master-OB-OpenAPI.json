@@ -490,6 +490,9 @@
           "AlternativeIdentifiers": {
             "$ref": "#/components/schemas/AlternativeIdentifiers"
           },
+          "Systems": {
+            "$ref": "#/components/schemas/Systems"
+          },
           "BatterySystems": {
             "$ref": "#/components/schemas/BatterySystems"
           },
@@ -1491,7 +1494,7 @@
       },
       "ProdLineItem": {
         "type": "object",
-        "description": "A product used within a PVSystem and the quantity of that product",
+        "description": "A product used within a PV system and the quantity of that product",
         "properties": {
           "Product": {
             "$ref": "#/components/schemas/Product"
@@ -1512,11 +1515,12 @@
         "x-ob-usage-tips": ""
       },
       "PVSystems": {
+        "description": "Deprecated. Use Systems, an array that contains objects subclassing System. To express a SysPV object in Systems, set SystemType to \"SysPV\".",
         "type": "array",
         "items": {
-          "$ref": "#/components/schemas/PVSystem"
+          "$ref": "#/components/schemas/SysPV"
         },
-        "x-ob-usage-tips": ""
+        "x-ob-usage-tips": "Deprecated. Use Systems, an array that contains objects subclassing System. To express a SysPV object in Systems, set SystemType to \"SysPV\"."
       },
       "ProjectedSavingsAmt": {
         "allOf": [
@@ -1545,7 +1549,7 @@
           },
           {
             "type": "object",
-            "description": "The status of the operation of the PVSystem",
+            "description": "The status of the operation of the PV system",
             "x-ob-item-type": "SystemStateItemType",
             "x-ob-usage-tips": "",
             "x-ob-sample-value": {
@@ -1562,7 +1566,7 @@
           },
           {
             "type": "object",
-            "description": "The status of the operation of the PVSystem",
+            "description": "The status of the operation of the PV system",
             "x-ob-item-type": "OperationalPhaseItemType",
             "x-ob-usage-tips": "",
             "x-ob-sample-value": {
@@ -3056,7 +3060,7 @@
             "x-ob-item-type": "StringItemType",
             "x-ob-usage-tips": "",
             "x-ob-sample-value": {
-              "Value": "Attempt to set field Site.PVSystems[0].EnergyPredictions[0].EnergyAC.StartTime to invalid date format. ISO date format expected. ( YYYY-MM-DD )"
+              "Value": "Attempt to set field StartTime to invalid date format. ISO date format expected. ( YYYY-MM-DD )"
             },
             "x-ob-item-type-group": ""
           }
@@ -3275,11 +3279,21 @@
           }
         ]
       },
-      "BatterySystems": {
+      "Systems": {
+        "description": "An array that contains objects subclassing System. Set each object's SystemType to specify the kind of system.",
         "type": "array",
         "items": {
-          "$ref": "#/components/schemas/BatterySystem"
-        }
+          "$ref": "#/components/schemas/System"
+        },
+        "x-ob-usage-tips": "The Systems array can contain, for example, a SysPV object with its SystemType set to \"SysPV\". Each object in the array may have any of the SystemType values."
+      },
+      "BatterySystems": {
+        "description": "Deprecated. Use Systems, an array that contains objects subclassing System. To express a SysBattery object in Systems, set SystemType to \"SysBattery\".",
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/SysBattery"
+        },
+        "x-ob-usage-tips": "Deprecated. Use Systems, an array that contains objects subclassing System. To express a SysBattery object in Systems, set SystemType to \"SysBattery\"."
       },
       "Loan": {
         "type": "object",
@@ -5331,7 +5345,7 @@
       },
       "PVArray": {
         "type": "object",
-        "description": "An array of modules within a PVSystem that have a common orientation. Sometimes referred to as 'Module Group'",
+        "description": "An array of modules within a PV system that have a common orientation. Sometimes referred to as 'Module Group'",
         "properties": {
           "PVStrings": {
             "$ref": "#/components/schemas/PVStrings"
@@ -5376,7 +5390,7 @@
       },
       "PVString": {
         "type": "object",
-        "description": "A string of Modules within a PVSystem",
+        "description": "A string of Modules within a PV system",
         "properties": {
           "Devices": {
             "$ref": "#/components/schemas/Devices"
@@ -5428,7 +5442,7 @@
       },
       "ProductLineItem": {
         "type": "object",
-        "description": "A product used within a PVSystem and the quantity of that product",
+        "description": "A product used within a PV system and the quantity of that product",
         "properties": {
           "Product": {
             "$ref": "#/components/schemas/Product"
@@ -9177,7 +9191,7 @@
           }
         ]
       },
-      "PVSystem": {
+      "SysPV": {
         "allOf": [
           {
             "$ref": "#/components/schemas/System"
@@ -9215,7 +9229,7 @@
           }
         ]
       },
-      "BatterySystem": {
+      "SysBattery": {
         "allOf": [
           {
             "$ref": "#/components/schemas/System"
@@ -9252,7 +9266,7 @@
             "x-ob-item-type-group": "",
             "x-ob-usage-tips": "",
             "x-ob-sample-value": {
-              "Value": "PV"
+              "Value": "SysPV"
             }
           }
         ]
@@ -18554,7 +18568,7 @@
     "DERItemType": {
       "description": "",
       "enums": {
-        "PVSystem": {
+        "SysPV": {
           "label": "",
           "description": ""
         },
@@ -20157,8 +20171,8 @@
           "label": "Site",
           "description": ""
         },
-        "PVSystem": {
-          "label": "PVSystem",
+        "SysPV": {
+          "label": "PV System",
           "description": ""
         },
         "Structure": {
@@ -21657,23 +21671,27 @@
     "SystemTypeItemType": {
       "description": "Type of system referenced by base abstract class System. ",
       "enums": {
-        "PV": {
+        "SysPV": {
           "label": "PV System",
           "description": ""
         },
-        "Battery": {
+        "SysBattery": {
           "label": "Battery System",
           "description": ""
         },
-        "ESS": {
+        "SysGenerator": {
+          "label": "Generator System",
+          "description": ""
+        },
+        "SysEnergyStorage": {
           "label": "Energy Storage System",
           "description": ""
         },
-        "Wind": {
+        "SysWind": {
           "label": "Wind System",
           "description": ""
         },
-        "Geothermal": {
+        "SysGeothermal": {
           "label": "Geothermal System",
           "description": ""
         }
@@ -21703,8 +21721,8 @@
           "label": "Device",
           "description": ""
         },
-        "PVSystem": {
-          "label": "PVSystem",
+        "System": {
+          "label": "System",
           "description": ""
         },
         "Portfolio": {
@@ -21736,8 +21754,8 @@
           "label": "Portfolio",
           "description": ""
         },
-        "PVSystem": {
-          "label": "PVSystem",
+        "System": {
+          "label": "System",
           "description": ""
         },
         "Site": {
