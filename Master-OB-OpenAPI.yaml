@@ -11252,6 +11252,9 @@ components:
       items:
         anyOf:
         - $ref: '#/components/schemas/ProdBattery'
+        - $ref: '#/components/schemas/ProdCell'
+        - $ref: '#/components/schemas/ProdCombiner'
+        - $ref: '#/components/schemas/ProdConnector'
         - $ref: '#/components/schemas/ProdModule'
       x-ob-usage-tips: ''
     ProgramName:
